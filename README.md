@@ -46,6 +46,49 @@ Engine/
 Games/               games built on the engine (one executable per client/server)
 ```
 
+### Runtime
+
+```mermaid
+flowchart LR
+    subgraph files ["Data files"]
+        JSON[JSON scenes]
+        LUA[Lua scripts]
+    end
+    subgraph loop ["Main thread, about 60 Hz"]
+        IN[Inputs]
+        PH[Physics]
+        GR[Graphic]
+        AU[Audio]
+    end
+    SC[Script update<br/>one task per frame]
+    NET[Network<br/>own thread]
+    REG[(Registry<br/>shared_mutex)]
+    JSON -->|SceneLoader| REG
+    LUA -->|sol2| SC
+    loop <--> REG
+    SC <--> REG
+    NET <--> REG
+    NET <-->|UDP| PEER[Server or clients]
+```
+
+Every module implements `ISystem`. Modules that also inherit `NotThreadable` are updated by the main loop; the others get their own thread.
+
+### ECS storage
+
+```mermaid
+flowchart LR
+    E[Entity = integer id] --> M["entityMasks<br/>bitset of 64 bits per entity"]
+    M -->|"view&lt;Position, Script&gt;()<br/>(mask & wanted) == wanted"| R[Matching entities]
+    R --> P1["ComponentPool&lt;Position&gt;"]
+    R --> P2["ComponentPool&lt;Script&gt;"]
+    P1 -.implements.-> I[IComponentPool]
+    P2 -.implements.-> I
+```
+
+- **Type erasure**: the registry stores every pool behind `IComponentPool`, indexed by `std::type_index`, so a module can add component types without changing the core.
+- **Trade-off**: pools are `std::unordered_map<Entity, T>`. Adding, removing and finding a component is O(1) on average, but components are not contiguous in memory, so iteration is not cache-friendly. A sparse set (dense array plus index) would be the next step.
+- **Trade-off**: one `shared_mutex` guards the whole registry. It is simple, but writers block every module.
+
 A game is a few lines of C++. The rest is JSON and Lua:
 
 ```cpp
